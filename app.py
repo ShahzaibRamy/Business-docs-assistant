@@ -7,7 +7,18 @@ from qdrant_client import QdrantClient, models
 
 EMBED_MODEL = "gemini-embedding-001"
 CHAT_MODEL = "gemini-3.8-flash"
+if "auth" not in st.session_state:
+    st.session_state.auth = False
 
+ if not st.session_state.auth:
+    password = st.text_input("Password", type="password")
+    if st.button("Login"):
+        if password == st.secrets["APP_PASSWORD"]:
+            st.session_state.auth = True
+            st.rerun()
+        else:
+            st.error("Galat password")
+    st.stop()
 st.title("Business Docs Assistant")
 
 api_key = st.sidebar.text_input("Gemini API Key likho", type="password")
