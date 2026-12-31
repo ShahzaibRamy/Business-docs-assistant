@@ -10,7 +10,7 @@ CHAT_MODEL = "gemini-3.8-flash"
 if "auth" not in st.session_state:
     st.session_state.auth = False
 
- if not st.session_state.auth:
+if not st.session_state.auth:
     password = st.text_input("Password", type="password")
     if st.button("Login"):
         if password == st.secrets["APP_PASSWORD"]:
