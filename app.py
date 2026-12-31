@@ -1,10 +1,9 @@
 import uuid
-
-import chromadb
 import streamlit as st
 from google import genai
 from google.genai import types
 from pypdf import PdfReader
+from qdrant_client import QdrantClient, models
 
 EMBED_MODEL = "gemini-embedding-001"
 CHAT_MODEL = "gemini-3.8-flash"
@@ -14,10 +13,14 @@ st.title("Business Docs Assistant")
 api_key = st.sidebar.text_input("Gemini API Key likho", type="password")
 uploaded_files = st.file_uploader("PDF upload karo", type="pdf", accept_multiple_files=True)
 
+def get_qdrant():
+    return QdrantClient(
+        url=st.secrets["QDRANT_URL"],
+        api_key=st.secrets["QDRANT_API_KEY"],
+    )
 
 def embed_texts(client, texts, task):
     embeddings = []
-    # Ek request mein zyada se zyada 100 texts
     for i in range(0, len(texts), 100):
         result = client.models.embed_content(
             model=EMBED_MODEL,
@@ -27,56 +30,73 @@ def embed_texts(client, texts, task):
         embeddings.extend(e.values for e in result.embeddings)
     return embeddings
 
-
 def build_index(files, client):
-    docs, metas, ids = [], [], []
+    docs, metas = [], []
 
     for f in files:
         reader = PdfReader(f)
         for page_no, page in enumerate(reader.pages, start=1):
             text = page.extract_text() or ""
-            # 1000 characters ka chunk, 200 ka overlap
             for start in range(0, len(text), 800):
                 chunk = text[start:start + 1000]
                 if not chunk.strip():
                     continue
                 docs.append(chunk)
                 metas.append({"file": f.name, "page": page_no})
-                ids.append(str(len(ids)))
 
     if not docs:
         return None
 
     embeddings = embed_texts(client, docs, "RETRIEVAL_DOCUMENT")
+    vector_size = len(embeddings[0])
 
-    db = chromadb.EphemeralClient()
-    # Har index ka alag naam, taake users ka data mix na ho
-    collection = db.create_collection(name=f"docs-{uuid.uuid4().hex}")
-    for i in range(0, len(docs), 1000):
-        collection.add(
-            documents=docs[i:i + 1000],
-            embeddings=embeddings[i:i + 1000],
-            metadatas=metas[i:i + 1000],
-            ids=ids[i:i + 1000],
+    qdrant = get_qdrant()
+    collection_name = f"docs-{uuid.uuid4().hex}"
+
+    qdrant.create_collection(
+        collection_name=collection_name,
+        vectors_config=models.VectorParams(
+            size=vector_size,
+            distance=models.Distance.COSINE,
+        ),
+    )
+
+    points = []
+    for i, (doc, meta, emb) in enumerate(zip(docs, metas, embeddings)):
+        points.append(
+            models.PointStruct(
+                id=i,
+                vector=emb,
+                payload={"text": doc, "file": meta["file"], "page": meta["page"]},
+            )
         )
-    return collection
+        if len(points) == 1000:
+            qdrant.upsert(collection_name=collection_name, points=points)
+            points = []
 
+    if points:
+        qdrant.upsert(collection_name=collection_name, points=points)
+
+    return collection_name
 
 if uploaded_files and st.button("Index banao"):
     if not api_key:
         st.warning("Pehle left side mein Gemini API Key likho")
     else:
-        old = st.session_state.pop("collection", None)
-        if old is not None:
-            chromadb.EphemeralClient().delete_collection(name=old.name)
+        old_name = st.session_state.pop("collection_name", None)
+        if old_name is not None:
+            try:
+                get_qdrant().delete_collection(collection_name=old_name)
+            except Exception:
+                pass
         try:
             with st.spinner("PDF parh raha hai, thora ruk jao..."):
                 client = genai.Client(api_key=api_key)
-                collection = build_index(uploaded_files, client)
-            if collection is None:
+                collection_name = build_index(uploaded_files, client)
+            if collection_name is None:
                 st.error("PDF se text nahi mila. Shayad scanned PDF hai, OCR chahiye.")
             else:
-                st.session_state.collection = collection
+                st.session_state.collection_name = collection_name
                 st.success("Ho gaya! Ab sawal pooch sakte ho")
         except Exception as e:
             st.error(f"Index nahi bana: {e}")
@@ -86,7 +106,7 @@ question = st.text_input("Sawal poochho")
 if st.button("Ask"):
     if not api_key:
         st.warning("Pehle left side mein Gemini API Key likho")
-    elif "collection" not in st.session_state:
+    elif "collection_name" not in st.session_state:
         st.warning("Pehle PDF upload karke Index banao dabao")
     elif not question.strip():
         st.warning("Sawal likho")
@@ -94,17 +114,21 @@ if st.button("Ask"):
         try:
             with st.spinner("Soch raha hai..."):
                 client = genai.Client(api_key=api_key)
-                collection = st.session_state.collection
+                qdrant = get_qdrant()
+                collection_name = st.session_state.collection_name
                 q_emb = embed_texts(client, [question], "RETRIEVAL_QUERY")
-                results = collection.query(
-                    query_embeddings=q_emb,
-                    n_results=min(4, collection.count()),
+
+                results = qdrant.query_points(
+                    collection_name=collection_name,
+                    query=q_emb[0],
+                    limit=4,
                 )
 
                 context_parts, sources = [], []
-                for doc, meta in zip(results["documents"][0], results["metadatas"][0]):
-                    source = f"{meta['file']} - Page {meta['page']}"
-                    context_parts.append(f"[{source}]\n{doc}")
+                for point in results.points:
+                    payload = point.payload
+                    source = f"{payload['file']} - Page {payload['page']}"
+                    context_parts.append(f"[{source}]\n{payload['text']}")
                     if source not in sources:
                         sources.append(source)
 
