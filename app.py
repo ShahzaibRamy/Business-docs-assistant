@@ -15,9 +15,9 @@ def embed_texts(texts, key, task):
 
 def build_index(files, key):
     client = chromadb.Client()
-    try:
-    client.delete_collection(name="docs")
-except Exception:
+        try:
+            client.delete_collection(name="docs")
+    except Exception:
     pass
 collection = client.create_collection(name="docs")
     docs = []
