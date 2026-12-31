@@ -3,7 +3,7 @@
 PDF Question Answering app that answers only from your PDF and shows the exact file name and page number for every answer.
 
 ## Live Demo
-Live Demo: [Yahan apna Streamlit link https://business-docs-assistant-cylcxu4lotrhrxrwptzxrb.streamlit.app/
+Live Demo: https://business-docs-assistant-cylcxu4lotrhrxrwptzxrb.streamlit.app/
 Note: App is password protected. Contact owner for demo access.
 
 ## What it does
