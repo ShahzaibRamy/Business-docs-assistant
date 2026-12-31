@@ -33,7 +33,7 @@ if st.button("Ask"):
         with st.spinner("Soch raha hai..."):
             context = get_text_from_pdfs(uploaded_files)
             genai.configure(api_key=api_key)
-            model = genai.GenerativeModel("gemini-2.5-flash")
+            model = genai.GenerativeModel("gemini-2.0-flash")
             prompt = f"""
             You are a business documents assistant.
             Answer only from the document text below.
