@@ -6,10 +6,14 @@ import chromadb
 st.title("Business Docs Assistant")
 
 api_key = st.sidebar.text_input("Gemini API Key likho", type="password")
-
 uploaded_files = st.file_uploader("PDF upload karo", type="pdf", accept_multiple_files=True)
 
-def build_index(files):
+def embed_texts(texts, key, task):
+    genai.configure(api_key=key)
+    result = genai.embed_content(model="models/gemini-embedding-001", content=texts, task_type=task)
+    return result["embedding"]
+
+def build_index(files, key):
     client = chromadb.Client()
     collection = client.create_collection(name="docs")
     docs = []
@@ -31,14 +35,18 @@ def build_index(files):
                 start += 800
 
     if docs:
-        collection.add(documents=docs, metadatas=metas, ids=ids)
+        embeddings = embed_texts(docs, key, "RETRIEVAL_DOCUMENT")
+        collection.add(documents=docs, embeddings=embeddings, metadatas=metas, ids=ids)
     return collection
 
 if uploaded_files:
     if st.button("Index banao"):
-        with st.spinner("PDF parh raha hai, thora ruk jao..."):
-            st.session_state.collection = build_index(uploaded_files)
-            st.success("Ho gaya! Ab sawal pooch sakte ho")
+        if not api_key:
+            st.warning("Pehle left side mein Gemini API Key likho")
+        else:
+            with st.spinner("PDF parh raha hai, thora ruk jao..."):
+                st.session_state.collection = build_index(uploaded_files, api_key)
+                st.success("Ho gaya! Ab sawal pooch sakte ho")
 
 question = st.text_input("Sawal poochho")
 
@@ -51,7 +59,8 @@ if st.button("Ask"):
         st.warning("Sawal likho")
     else:
         collection = st.session_state.collection
-        results = collection.query(query_texts=[question], n_results=4)
+        q_emb = embed_texts([question], api_key, "RETRIEVAL_QUERY")
+        results = collection.query(query_embeddings=q_emb, n_results=4)
 
         context_parts = []
         sources = []
